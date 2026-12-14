@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<style>html,body{background-color:#e6d9f4}</style>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <script>document.documentElement.classList.add('booting');window.__portfolioMobileWelcome=matchMedia('(pointer: coarse)').matches||(navigator.maxTouchPoints>0&&innerWidth<=820);if(window.__portfolioMobileWelcome)document.documentElement.classList.add('welcome-boot');window.__portfolioBootWatchdog=setTimeout(function(){var h=document.documentElement;if(!h.classList.contains('ready')&&!h.classList.contains('welcome-pending')){h.classList.remove('booting','js','welcome-boot');h.classList.add('rd');var t=document.querySelector('meta[name="theme-color"]');if(t)t.setAttribute('content','#e9e0f1')}},8000);</script>
 <title>Fahad Dubush Portfolio</title>
@@ -54,12 +55,12 @@ html {
   color:var(--ink);
   font:400 1.0625rem/1.55 'Hanken Grotesk',system-ui,sans-serif;
   -webkit-font-smoothing:antialiased;
-  background:linear-gradient(145deg,#e3d5f7 0%,#f6dfe2 48%,#d7edef 100%) fixed
+  background:#e9e0f1 linear-gradient(145deg,#e3d5f7 0%,#f6dfe2 48%,#d7edef 100%) fixed
 }
 
 /* Match the root and overscroll area to the loader until the curtain opens. */
 html.booting:not(.ready) {
-  background:linear-gradient(135deg,var(--lilac),var(--peach),var(--mint)) fixed
+  background:#e6d9f4 linear-gradient(135deg,var(--lilac),var(--peach),var(--mint)) fixed
 }
 
 html:not(.rd),html.lock {
@@ -67,7 +68,16 @@ html:not(.rd),html.lock {
 }
 
 body {
-  overflow-x:hidden
+  overflow-x:hidden;
+  background-color:transparent
+}
+
+/* Give Safari an opaque page color behind the fixed layers from first paint. */
+@media (pointer:coarse) {
+  html.booting:not(.ready) body { background-color:#e6d9f4 }
+  html.gl.ready body { background-color:#e9e0f1 }
+  html #gl { background-color:#e9e0f1 }
+  html #welcome:not([hidden]), html.booting:not(.ready) #ld { background-color:#e6d9f4 }
 }
 
 a {
