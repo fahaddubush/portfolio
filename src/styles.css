@@ -27,12 +27,12 @@ html {
   color:var(--ink);
   font:400 1.0625rem/1.55 'Hanken Grotesk',system-ui,sans-serif;
   -webkit-font-smoothing:antialiased;
-  background:#e9e0f1 linear-gradient(145deg,#e3d5f7 0%,#f6dfe2 48%,#d7edef 100%) fixed
+  background:linear-gradient(145deg,#e3d5f7 0%,#f6dfe2 48%,#d7edef 100%) fixed
 }
 
 /* Match the root and overscroll area to the loader until the curtain opens. */
 html.booting:not(.ready) {
-  background:#e6d9f4 linear-gradient(135deg,var(--lilac),var(--peach),var(--mint)) fixed
+  background:linear-gradient(135deg,var(--lilac),var(--peach),var(--mint)) fixed
 }
 
 html:not(.rd),html.lock {
@@ -44,12 +44,23 @@ body {
   background-color:transparent
 }
 
-/* Give Safari an opaque page color behind the fixed layers from first paint. */
+/* Release the initial tint once the gradient is painted. */
 @media (pointer:coarse) {
-  html.booting:not(.ready) body { background-color:#e6d9f4 }
-  html.gl.ready body { background-color:#e9e0f1 }
-  html #gl { background-color:#e9e0f1 }
-  html #welcome:not([hidden]), html.booting:not(.ready) #ld { background-color:#e6d9f4 }
+  html, body { animation:release-tint .75s ease-out .12s backwards }
+  @keyframes release-tint {
+    from { background-color:#e6d9f4 }
+    to { background-color:transparent }
+  }
+  #welcome:not([hidden])::before {
+    content:'';
+    position:absolute;
+    inset:0;
+    pointer-events:none;
+    background:#e6d9f4;
+    animation:reveal-gradient .85s ease-out forwards
+  }
+  @keyframes reveal-gradient { to { opacity:0 } }
+  .welcome-flow { position:relative }
 }
 
 a {
@@ -192,44 +203,13 @@ html.welcome-boot #ld .c { opacity:0 }
 }
 @keyframes welcome-arrive { from {opacity:0;transform:translateY(18px)} }
 #welcome.leaving .welcome-flow { transform:translateY(-16px) }
-.welcome-bubbles {
-  width:clamp(92px,min(43vw,22svh),200px);
-  aspect-ratio:1;
-  position:relative;
-  margin-bottom:clamp(22px,5svh,52px)
-}
-.welcome-bubbles i {
-  position:absolute;
-  width:83%;
-  aspect-ratio:1;
-  left:3%;
-  top:12%;
-  border-radius:50%;
-  background:
-    radial-gradient(ellipse 13% 21% at 64% 22%,white 8%,#ffffffad 33%,transparent 74%),
-    radial-gradient(circle at 50% 47%,transparent 47%,#ffffff87 64%,white 70%),
-    radial-gradient(ellipse at 44% 48%,#e6daff 0%,#dfdcffb0 23%,transparent 60%),
-    radial-gradient(circle at 25% 72%,#ffb9de,transparent 54%),
-    radial-gradient(circle at 73% 19%,#91f7df,transparent 53%),
-    linear-gradient(150deg,#bec0ff,#aeeaff 44%,#c4a9ff 69%,#ffd3b9);
-  box-shadow:inset 0 0 3px 2px white,0 14px 35px -15px #9583dc80;
-  animation:float-drop 6s ease-in-out infinite alternate
-}
-.welcome-bubbles i:nth-child(2) { width:30%;left:78%;top:0;animation-duration:4.6s;animation-delay:-3s }
-.welcome-bubbles i:nth-child(3) { width:17%;left:89%;top:44%;animation-duration:3.6s;animation-delay:-1s }
-@keyframes float-drop {
-  from {transform:translate(-4%,5%) rotate(-19deg) scale(1.02,.98)}
-  to {transform:translate(4%,-6%) rotate(12deg) scale(.97,1.03)}
-}
 #welcome-title { font:800 clamp(2.3rem,11.8vw,4.4rem)/1 var(--hd);letter-spacing:-.055em;margin:0 }
 #welcome-description { font:500 clamp(.9rem,4vw,1.05rem)/1.4 var(--hd);color:var(--mut);margin:.8rem 0 clamp(24px,6svh,60px) }
 #welcome button { font:600 1rem/1.2 var(--hd);min-height:48px;transition:transform .3s var(--out) }
 #welcome button:active { transform:scale(.96) }
 #welcome-enable { border-radius:99px;background:var(--ink);color:white;padding:1rem 1.45rem }
-#welcome-enable span { margin-left:.45rem }
 #welcome #welcome-skip { margin-top:.35rem;font-size:.92rem;color:#514962 }
 @media (max-height:495px) {
-  .welcome-bubbles {width:17svh;margin-bottom:12px}
   #welcome-description {margin:.45rem 0 12px}
 }
 
