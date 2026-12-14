@@ -18,7 +18,17 @@ bool possibleHit(vec3 origin,vec3 direction){
  for(int axis=0;axis<3;axis++){
   if(abs(direction[axis])<.000001){if(origin[axis]<low[axis]||origin[axis]>high[axis])return false;}
   else{float a=(low[axis]-origin[axis])/direction[axis],b=(high[axis]-origin[axis])/direction[axis];first=max(first,min(a,b));last=min(last,max(a,b));}
- }return last>=first;
+ }
+ // The smooth union can expand by at most 3 * .45/4. Reject empty space
+ // between distant bubbles before evaluating the distance field.
+ if(last<first)return false;
+ for(int i=0;i<4;i++){
+   vec3 v=balls[i].xyz-origin;
+   vec3 delta=v-direction*dot(v,direction);
+   float radius=balls[i].w+.35;
+   if(dot(delta,delta)<=radius*radius)return true;
+ }
+ return false;
 }
 // Final pixel — Original raymarch, refraction, iridescence and grain.
 void main(){vec2 q=gl_FragCoord.xy/r,p=(gl_FragCoord.xy*2.-r)/r.y;
@@ -101,6 +111,13 @@ function updateBounds() {
 
 // renderGraphics: Calculate shared sphere motion once, instead of per shader sample.
 function renderGraphics(time, amount, entrance) {
+  gl.uniform1f(U.t, time);
+  gl.uniform1f(U.s, Math.round(cur * dpr));
+  gl.uniform1f(U.f, amount);
+  if (amount <= .01) {
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return;
+  }
   spheres[0] = mx * 1.875;
   spheres[1] = my * 1.875;
   spheres[2] = 0;
@@ -114,10 +131,7 @@ function renderGraphics(time, amount, entrance) {
     spheres[offset + 3] = (.38 + .08 * Math.sin(time + i)) * amount;
   }
   gl.uniform4fv(U['balls[0]'], spheres);
-  gl.uniform1f(U.t, time);
-  gl.uniform1f(U.s, Math.round(cur * dpr));
-  gl.uniform1f(U.f, amount);
-  if (amount > .01) updateBounds();
+  updateBounds();
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 

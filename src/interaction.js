@@ -501,11 +501,33 @@ function currentAmount() {
   return Math.max(hero, footer) * entranceAmount();
 }
 
-const lastTiltStyle = Object.create(null);
-function updateTiltStyle(name, value) {
-  if (lastTiltStyle[name] === value) return;
-  lastTiltStyle[name] = value;
-  H.style.setProperty(name, value);
+// Keep sensor changes local to nearby elements instead of invalidating the document.
+cards.forEach(({el}) => {
+  const light = document.createElement('span');
+  light.className = 'card-light';
+  light.setAttribute('aria-hidden', 'true');
+  el.append(light);
+});
+const tiltParts = Array.from(document.querySelectorAll('.hero h1,.hero .row,.sec > h2,.ab,.contact-wrap,footer > div'));
+const nearby = new Set();
+const tiltObserver = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (entry.isIntersecting) nearby.add(entry.target);
+    else nearby.delete(entry.target);
+  }
+}, { rootMargin:'25% 0px' });
+tiltParts.forEach(el => tiltObserver.observe(el));
+const tiltNav = $('.nav');
+let lastNavShift = '';
+function applyTilt(x, y) {
+  const dx = (x * 7.5).toFixed(1), dy = (y * 5.5).toFixed(1);
+  const shift = 'translate(-50%,0) translate3d(' + dx * .35 + 'px,' + dy * .35 + 'px,0)';
+  if (lastNavShift !== shift) tiltNav.style.transform = lastNavShift = shift;
+  const pose = 'perspective(1000px) rotateX(' + (-y * 3.8).toFixed(2) + 'deg) rotateY(' +
+    (x * 4.6).toFixed(2) + 'deg) translate3d(' + dx + 'px,' + dy + 'px,0)';
+  for (const el of nearby) {
+    if (el._pose !== pose) el.style.transform = el._pose = pose;
+  }
 }
 
 // Optional local frame readout. No telemetry or sample collection on ordinary visits.
@@ -567,17 +589,10 @@ function frame(now) {
   tiltX += (targetTiltX - tiltX) * damp(6);
   tiltY += (targetTiltY - tiltY) * damp(6);
 
-  /* Whole-webpage phone tilt on phones (per-section local 3D perspective + parallax) */
-  if (isPhoneMode) {
-    updateTiltStyle('--wt-rx', clamp(-tiltY * 3.8, -4.5, 4.5).toFixed(2) + 'deg');
-    updateTiltStyle('--wt-ry', clamp(tiltX * 4.6, -5.5, 5.5).toFixed(2) + 'deg');
-    updateTiltStyle('--wt-tx', clamp(tiltX * 7.5, -9, 9).toFixed(1) + 'px');
-    updateTiltStyle('--wt-ty', clamp(tiltY * 5.5, -7, 7).toFixed(1) + 'px');
-  } else {
-    updateTiltStyle('--wt-rx', '0deg');
-    updateTiltStyle('--wt-ry', '0deg');
-    updateTiltStyle('--wt-tx', '0px');
-    updateTiltStyle('--wt-ty', '0px');
+  if (!fine && H.classList.contains('ready')) applyTilt(tiltX, tiltY);
+  else if (lastNavShift) {
+    tiltNav.style.transform = lastNavShift = '';
+    tiltParts.forEach(el => { el.style.transform = el._pose = ''; });
   }
 
   /* WebGL 3D liquid glass spheres — driven by pointer on PC and phone tilt on phones */
