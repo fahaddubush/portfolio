@@ -1,5 +1,5 @@
 /* 3. Graphics — Same refraction, precision, lighting and 40-step raymarch. */
-const FS=`precision highp float;uniform vec2 r;uniform vec4 balls[4];uniform float t,s,f,g;uniform sampler2D tx;
+const FS=`precision highp float;uniform vec2 r;uniform vec4 balls[4];uniform float t,s,f;uniform vec3 low,high;
 // Liquid blend — Join spheres with the original smooth union.
 float smn(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
 // Distance field — Sample the four precomputed spheres.
@@ -14,9 +14,7 @@ vec3 bgc(vec2 q){vec2 w=q*2.-1.;float a=t*.15+s*.0006;
 vec3 scene(vec2 q){return bgc(q);}
 // Bounds — Reject impossible rays without changing any candidate march steps.
 bool possibleHit(vec3 origin,vec3 direction){
- vec3 low=balls[0].xyz-vec3(balls[0].w),high=balls[0].xyz+vec3(balls[0].w);
- for(int i=1;i<4;i++){low=min(low,balls[i].xyz-vec3(balls[i].w));high=max(high,balls[i].xyz+vec3(balls[i].w));}
- low-=vec3(.35);high+=vec3(.35);float first=0.,last=6.;
+ float first=0.,last=6.;
  for(int axis=0;axis<3;axis++){
   if(abs(direction[axis])<.000001){if(origin[axis]<low[axis]||origin[axis]>high[axis])return false;}
   else{float a=(low[axis]-origin[axis])/direction[axis],b=(high[axis]-origin[axis])/direction[axis];first=max(first,min(a,b));last=min(last,max(a,b));}
@@ -76,30 +74,29 @@ function initGraphics() {
     const attribute = gl.getAttribLocation(program, 'a');
     gl.enableVertexAttribArray(attribute);
     gl.vertexAttribPointer(attribute, 2, gl.FLOAT, false, 0, 0);
-    ['r', 't', 's', 'f', 'g', 'tx', 'balls[0]'].forEach(function (key) { U[key] = gl.getUniformLocation(program, key); });
-    texture = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]].forEach(function (pair) { gl.texParameteri(gl.TEXTURE_2D, pair[0], pair[1]); });
-    gl.uniform1i(U.tx, 0);
-    textureWidth = 0;
+    ['r', 't', 's', 'f', 'low', 'high', 'balls[0]'].forEach(function (key) { U[key] = gl.getUniformLocation(program, key); });
     ok = true;
-    layoutDirty = textDirty = true;
     invalidateLayout();
   } catch (error) { disableGraphics(error); }
 }
 
-// Initialize a transparent sampler once. The real heading now sits above the canvas.
-function drawTex() {
-  if (!ok) { textDirty = false; return; }
-  if (!textureWidth) {
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
-    textureWidth = 1;
+// Compute the same padded ray bounds once per frame, in float32.
+const lower = new Float32Array(3), upper = new Float32Array(3);
+function updateBounds() {
+  lower.fill(Infinity);
+  upper.fill(-Infinity);
+  for (let i = 0; i < 16; i += 4) {
+    for (let axis = 0; axis < 3; axis++) {
+      lower[axis] = Math.min(lower[axis], spheres[i + axis] - spheres[i + 3]);
+      upper[axis] = Math.max(upper[axis], spheres[i + axis] + spheres[i + 3]);
+    }
   }
-  textDirty = false;
-  H.classList.add('gl');
+  for (let axis = 0; axis < 3; axis++) {
+    lower[axis] -= Math.fround(.35);
+    upper[axis] += Math.fround(.35);
+  }
+  gl.uniform3fv(U.low, lower);
+  gl.uniform3fv(U.high, upper);
 }
 
 // renderGraphics: Calculate shared sphere motion once, instead of per shader sample.
@@ -120,7 +117,7 @@ function renderGraphics(time, amount, entrance) {
   gl.uniform1f(U.t, time);
   gl.uniform1f(U.s, Math.round(cur * dpr));
   gl.uniform1f(U.f, amount);
-  gl.uniform1f(U.g, 0);
+  if (amount > .01) updateBounds();
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 

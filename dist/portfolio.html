@@ -146,10 +146,23 @@ button {
 html.booting:not(.ready) body::before {
   content:'';
   position:fixed;
-  inset:-150vh -100vw;
+  inset:0;
+  min-height:100lvh;
   z-index:99;
   pointer-events:none;
   background:linear-gradient(135deg,var(--lilac),var(--peach),var(--mint))
+}
+
+/* Paint through the lower safe area without displacing the counter or controls. */
+@media (pointer:coarse) {
+  html #gl, html #ld>svg { height:100lvh }
+  #ld { overflow:visible }
+  html.booting:not(.ready) #w { visibility:hidden }
+  html.ready .hero h1, html.ready .nav { transition-property:opacity }
+  html.ready .hero h1 { animation:hero-in 1.1s var(--out) .35s backwards }
+  html.ready .nav { animation:nav-in 1.2s var(--out) .6s backwards }
+  @keyframes hero-in { from { transform:translateY(28px) } }
+  @keyframes nav-in { from { transform:translate(-50%,-160%) } }
 }
 
 #ld>svg {
@@ -1177,7 +1190,7 @@ footer small {
   footer > div {
     transform:perspective(1000px) rotateX(var(--wt-rx,0deg)) rotateY(var(--wt-ry,0deg)) translate3d(var(--wt-tx,0px),var(--wt-ty,0px),0);
     transform-origin:50% 50%;
-    transition:transform .16s var(--out);
+    /* The frame loop already eases the tilt. */
     will-change:transform
   }
 }
@@ -2299,7 +2312,6 @@ let last = performance.now();
 let timelineStart = last;
 let frameRequest = 0;
 let layoutDirty = true;
-let textDirty = true;
 let lastScroll = -1;
 let lastProgress = '';
 let cur = scrollY;
@@ -2347,9 +2359,7 @@ let gl = null;
 let ok = false;
 let program = null;
 let buffer = null;
-let texture = null;
 let dpr = Math.min(devicePixelRatio || 1, 2);
-let textureWidth = 0;
 let rows = [];
 let cards = [];
 let magnets = [];
@@ -2539,7 +2549,7 @@ window.addEventListener('touchend', function () {
 
 
 /* 3. Graphics — Same refraction, precision, lighting and 40-step raymarch. */
-const FS=`precision highp float;uniform vec2 r;uniform vec4 balls[4];uniform float t,s,f,g;uniform sampler2D tx;
+const FS=`precision highp float;uniform vec2 r;uniform vec4 balls[4];uniform float t,s,f;uniform vec3 low,high;
 // Liquid blend — Join spheres with the original smooth union.
 float smn(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
 // Distance field — Sample the four precomputed spheres.
@@ -2554,9 +2564,7 @@ vec3 bgc(vec2 q){vec2 w=q*2.-1.;float a=t*.15+s*.0006;
 vec3 scene(vec2 q){return bgc(q);}
 // Bounds — Reject impossible rays without changing any candidate march steps.
 bool possibleHit(vec3 origin,vec3 direction){
- vec3 low=balls[0].xyz-vec3(balls[0].w),high=balls[0].xyz+vec3(balls[0].w);
- for(int i=1;i<4;i++){low=min(low,balls[i].xyz-vec3(balls[i].w));high=max(high,balls[i].xyz+vec3(balls[i].w));}
- low-=vec3(.35);high+=vec3(.35);float first=0.,last=6.;
+ float first=0.,last=6.;
  for(int axis=0;axis<3;axis++){
   if(abs(direction[axis])<.000001){if(origin[axis]<low[axis]||origin[axis]>high[axis])return false;}
   else{float a=(low[axis]-origin[axis])/direction[axis],b=(high[axis]-origin[axis])/direction[axis];first=max(first,min(a,b));last=min(last,max(a,b));}
@@ -2616,30 +2624,29 @@ function initGraphics() {
     const attribute = gl.getAttribLocation(program, 'a');
     gl.enableVertexAttribArray(attribute);
     gl.vertexAttribPointer(attribute, 2, gl.FLOAT, false, 0, 0);
-    ['r', 't', 's', 'f', 'g', 'tx', 'balls[0]'].forEach(function (key) { U[key] = gl.getUniformLocation(program, key); });
-    texture = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]].forEach(function (pair) { gl.texParameteri(gl.TEXTURE_2D, pair[0], pair[1]); });
-    gl.uniform1i(U.tx, 0);
-    textureWidth = 0;
+    ['r', 't', 's', 'f', 'low', 'high', 'balls[0]'].forEach(function (key) { U[key] = gl.getUniformLocation(program, key); });
     ok = true;
-    layoutDirty = textDirty = true;
     invalidateLayout();
   } catch (error) { disableGraphics(error); }
 }
 
-// Initialize a transparent sampler once. The real heading now sits above the canvas.
-function drawTex() {
-  if (!ok) { textDirty = false; return; }
-  if (!textureWidth) {
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
-    textureWidth = 1;
+// Compute the same padded ray bounds once per frame, in float32.
+const lower = new Float32Array(3), upper = new Float32Array(3);
+function updateBounds() {
+  lower.fill(Infinity);
+  upper.fill(-Infinity);
+  for (let i = 0; i < 16; i += 4) {
+    for (let axis = 0; axis < 3; axis++) {
+      lower[axis] = Math.min(lower[axis], spheres[i + axis] - spheres[i + 3]);
+      upper[axis] = Math.max(upper[axis], spheres[i + axis] + spheres[i + 3]);
+    }
   }
-  textDirty = false;
-  H.classList.add('gl');
+  for (let axis = 0; axis < 3; axis++) {
+    lower[axis] -= Math.fround(.35);
+    upper[axis] += Math.fround(.35);
+  }
+  gl.uniform3fv(U.low, lower);
+  gl.uniform3fv(U.high, upper);
 }
 
 // renderGraphics: Calculate shared sphere motion once, instead of per shader sample.
@@ -2660,7 +2667,7 @@ function renderGraphics(time, amount, entrance) {
   gl.uniform1f(U.t, time);
   gl.uniform1f(U.s, Math.round(cur * dpr));
   gl.uniform1f(U.f, amount);
-  gl.uniform1f(U.g, 0);
+  if (amount > .01) updateBounds();
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
@@ -2672,38 +2679,29 @@ cv.addEventListener('webglcontextlost', function (event) {
 cv.addEventListener('webglcontextrestored', function () { initGraphics(); wake(); });
 
 
-/* 4. Layout — Batch measurements and redraw text immediately when dirty. */
+/* 4. Batch geometry reads before resizing the drawing buffer. */
 function invalidateLayout() {
   layoutDirty = true;
-  textDirty = true;
   wake();
 }
 
 function measure() {
   viewportWidth = innerWidth;
   viewportHeight = innerHeight;
-  const nextDpr = Math.min(devicePixelRatio || 1, 2);
-  const width = Math.max(1, Math.round(viewportWidth * nextDpr));
-  const height = Math.max(1, Math.round(viewportHeight * nextDpr));
-  dpr = nextDpr;
-  if (ok && (cv.width !== width || cv.height !== height)) {
-    cv.width = width;
-    cv.height = height;
-    gl.viewport(0, 0, width, height);
-    gl.uniform2f(U.r, width, height);
-    textDirty = true;
-  }
-  if (ok) {
-    gl.viewport(0, 0, width, height);
-    gl.uniform2f(U.r, width, height);
-  }
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  if (ok) H.classList.add('gl');
+  const width = Math.max(1, Math.round(cv.clientWidth * dpr));
+  const height = Math.max(1, Math.round(cv.clientHeight * dpr));
   const scrollOffset = sm ? cur : scrollY;
   docH = W.scrollHeight;
   const aboutRect = $('#ab').getBoundingClientRect();
   abT = aboutRect.top + scrollOffset;
   abH = aboutRect.height;
   rows.forEach(function (row) {
-    row.width = Math.max(1, row.el.scrollWidth / 2);
+    // Measure the exact repeat, including fractional glyph widths.
+    const middle = row.el.children[row.el.children.length / 2];
+    row.width = Math.max(1, middle ? middle.getBoundingClientRect().left -
+      row.el.firstElementChild.getBoundingClientRect().left : row.el.scrollWidth / 2);
     row.x %= row.width;
     if (row.x > 0) row.x -= row.width;
     row.dirty = true;
@@ -2721,13 +2719,31 @@ function measure() {
     magnet.cy = rect.top + scrollOffset + rect.height / 2 - magnet.y;
   });
   if (sm && document.body.style.height !== docH + 'px') document.body.style.height = docH + 'px';
+  if (ok) {
+    if (cv.width !== width) cv.width = width;
+    if (cv.height !== height) cv.height = height;
+    gl.viewport(0, 0, width, height);
+    gl.uniform2f(U.r, width, height);
+  }
   layoutDirty = false;
 }
 
 const resizeObserver = new ResizeObserver(invalidateLayout);
 resizeObserver.observe(W);
 resizeObserver.observe($('#h1'));
-addEventListener('resize', invalidateLayout, { passive: true });
+resizeObserver.observe(cv);
+// Safari toolbar movement changes the scroll range, even when layout is stable.
+let settleResize;
+addEventListener('resize', function () {
+  clearTimeout(settleResize);
+  if (fine || innerWidth !== viewportWidth || Math.min(devicePixelRatio || 1, 2) !== dpr) {
+    invalidateLayout();
+    return;
+  }
+  viewportHeight = innerHeight;
+  wake();
+  settleResize = setTimeout(invalidateLayout, 160);
+}, { passive: true });
 if (document.fonts) {
   document.fonts.ready.then(invalidateLayout);
   document.fonts.addEventListener('loadingdone', invalidateLayout);
@@ -2777,6 +2793,12 @@ function pauseArtwork(root, pause) {
     });
   }
 }
+
+let marqueeVisible = true;
+const marqueeObserver = new IntersectionObserver(function (entries) {
+  marqueeVisible = entries[entries.length - 1].isIntersecting;
+}, { rootMargin: '100% 0px' });
+marqueeObserver.observe($('.mqs'));
 
 const revealObserver = new IntersectionObserver(function (entries) {
   entries.forEach(function (entry) {
@@ -2869,7 +2891,7 @@ function closeCS() {
   pauseArtwork(W, false);
   pauseArtwork($('.nav'), false);
   last = performance.now();
-  if (ok && !layoutDirty && !textDirty) renderGraphics((last - timelineStart) / 1000, currentAmount(), entranceAmount());
+  if (ok && !layoutDirty) renderGraphics((last - timelineStart) / 1000, currentAmount(), entranceAmount());
   dialogOpen = false;
   activeProject = -1;
   cs.classList.remove('open');
@@ -3167,6 +3189,26 @@ function updateTiltStyle(name, value) {
   H.style.setProperty(name, value);
 }
 
+// Optional local frame readout. No telemetry or sample collection on ordinary visits.
+const frameMeter = new URLSearchParams(location.search).has('frames') ? (function () {
+  const panel = document.createElement('div');
+  panel.style.cssText = 'position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:90;background:#2b2540;color:white;padding:5px 10px;border-radius:12px;font:12px monospace;pointer-events:none;white-space:nowrap';
+  panel.setAttribute('aria-hidden', 'true');
+  document.body.append(panel);
+  let start = 0, previous = 0, count = 0, peak = 0;
+  return function (now) {
+    if (!previous || now - previous > 1000) { start = previous = now; count = peak = 0; return; }
+    peak = Math.max(peak, now - previous);
+    previous = now;
+    count++;
+    if (now - start >= 1000) {
+      panel.textContent = Math.round(count * 1000 / (now - start)) + ' fps | max ' + Math.round(peak) + ' ms';
+      start = now;
+      count = peak = 0;
+    }
+  };
+})() : null;
+
 function frame(now) {
   frameRequest = 0;
   const dt = Math.max(0.001, Math.min((now - last) / 1000, .05));
@@ -3175,11 +3217,13 @@ function frame(now) {
   last = now;
   const measured = layoutDirty;
   if (measured) measure();
-  if (textDirty && !sceneCovered) drawTex();
+  if (sceneCovered) return;
+  if (frameMeter) frameMeter(now);
 
   const previous = cur;
-  tgt = scrollY;
-  if (!sceneCovered) {
+  // Keep elastic scrolling native, but exclude the bounce from motion inputs.
+  tgt = sm ? scrollY : clamp(scrollY, 0, Math.max(0, docH - viewportHeight));
+  {
     if (sm) {
       cur = cur + (tgt - cur) * damp(6.5);
       if (Math.abs(tgt - cur) < .02) cur = tgt;
@@ -3187,7 +3231,7 @@ function frame(now) {
     } else {
       const rawDelta = tgt - previous;
       cur = tgt;
-      vel = vel * (1 - damp(10)) + rawDelta * 0.65;
+      vel += (rawDelta / (dt * 60) * 4.23 - vel) * damp(10);
       if (Math.abs(vel) < 0.05) vel = 0;
     }
   }
@@ -3205,12 +3249,12 @@ function frame(now) {
   tiltY += (targetTiltY - tiltY) * damp(6);
 
   /* Whole-webpage phone tilt on phones (per-section local 3D perspective + parallax) */
-  if (isPhoneMode && !sceneCovered) {
+  if (isPhoneMode) {
     updateTiltStyle('--wt-rx', clamp(-tiltY * 3.8, -4.5, 4.5).toFixed(2) + 'deg');
     updateTiltStyle('--wt-ry', clamp(tiltX * 4.6, -5.5, 5.5).toFixed(2) + 'deg');
     updateTiltStyle('--wt-tx', clamp(tiltX * 7.5, -9, 9).toFixed(1) + 'px');
     updateTiltStyle('--wt-ty', clamp(tiltY * 5.5, -7, 7).toFixed(1) + 'px');
-  } else if (!isPhoneMode) {
+  } else {
     updateTiltStyle('--wt-rx', '0deg');
     updateTiltStyle('--wt-ry', '0deg');
     updateTiltStyle('--wt-tx', '0px');
@@ -3233,24 +3277,28 @@ function frame(now) {
     }
     mx += (gx - mx) * damp(4);
     my += (gy - my) * damp(4);
-    if (ok && textureWidth && !sceneCovered) renderGraphics(time, currentAmount(), entranceAmount());
+    if (ok) renderGraphics(time, currentAmount(), entranceAmount());
   }
 
   // Match desktop's eased scroll response while leaving native touch scrolling intact.
-  marqueeScroll = sm ? cur : marqueeScroll + (tgt - marqueeScroll) * damp(6.5);
-  const marqueeVelocity = sm ? vel : tgt - marqueeScroll;
+  // Preserve a 60 Hz reference response at other refresh rates. Only soften fast flicks.
+  const decay = Math.exp(-6.5 * dt);
+  const gap = tgt - marqueeScroll;
+  marqueeScroll = sm ? cur : tgt - gap * decay;
+  const lag = (tgt - marqueeScroll) * Math.expm1(6.5 * dt) / (dt * 60 * Math.expm1(6.5 / 60));
+  const marqueeVelocity = sm ? vel : Math.sign(lag) * (Math.abs(lag) <= 64
+    ? Math.abs(lag) : 64 + 64 * Math.tanh((Math.abs(lag) - 64) / 64));
   const marqueeSpeed = sm ? marqueeVelocity : marqueeVelocity * .75;
   rows.forEach(function (row) {
     row.x += row.direction * (36 + Math.abs(marqueeSpeed) * 7) * dt;
-    if (row.x <= -row.width) row.x += row.width;
-    if (row.x > 0) row.x -= row.width;
-    if (!sceneCovered) {
+    if (row.x <= -row.width || row.x > 0) row.x = ((row.x % row.width) - row.width) % row.width;
+    if (marqueeVisible || row.dirty) {
       row.el.style.transform = 'translate3d(' + row.x.toFixed(2) + 'px,0,0) skewX(' + clamp(-marqueeVelocity * .12, -8, 8).toFixed(2) + 'deg)';
       row.dirty = false;
     }
   });
 
-  if (!sceneCovered) {
+  {
     if (scrolled || measured) {
       const progress = clamp((viewportHeight * .85 - (abT - cur)) / (abH + viewportHeight * .35), 0, 1) * words.length * 1.1;
       words.forEach(function (word, index) {
@@ -3293,11 +3341,14 @@ function frame(now) {
       card.rx += (targetRx - card.rx) * damp(9);
       card.ry += (targetRy - card.ry) * damp(9);
       if (card.visible || Math.abs(card.rx) + Math.abs(card.ry) > .01) {
-        card.el.style.setProperty('--rx', card.rx.toFixed(2) + 'deg');
-        card.el.style.setProperty('--ry', card.ry.toFixed(2) + 'deg');
-        card.el.style.setProperty('--mx', spotX.toFixed(1) + '%');
-        card.el.style.setProperty('--my', spotY.toFixed(1) + '%');
-        card.el.style.setProperty('--card-glow', glow.toFixed(2));
+        const style = card.el.style;
+        const rxValue = card.rx.toFixed(2), ryValue = card.ry.toFixed(2);
+        const xValue = spotX.toFixed(1), yValue = spotY.toFixed(1);
+        if (card.lastRx !== rxValue) style.setProperty('--rx', (card.lastRx = rxValue) + 'deg');
+        if (card.lastRy !== ryValue) style.setProperty('--ry', (card.lastRy = ryValue) + 'deg');
+        if (card.lastX !== xValue) style.setProperty('--mx', (card.lastX = xValue) + '%');
+        if (card.lastY !== yValue) style.setProperty('--my', (card.lastY = yValue) + '%');
+        if (card.lastGlow !== glow) style.setProperty('--card-glow', (card.lastGlow = glow).toFixed(2));
       }
     });
 
@@ -3351,7 +3402,7 @@ function frame(now) {
   }
   pointerDirty = false;
   lastScroll = cur;
-  if (!sceneCovered || layoutDirty || textDirty || cursorMoving || Math.abs(tgt - cur) > .02) wake();
+  wake();
 }
 
 /* 10. Entrance — Original rolling digits and liquid curtain. */
@@ -3423,6 +3474,7 @@ function beginEntrance() {
         H.classList.add('ready', 'rd');
         setPortfolioTheme();
         document.body.classList.add('ready');
+        last = now;
         sceneCovered = false;
         go = true;
         invalidateLayout();
@@ -3467,6 +3519,7 @@ function prepareReloadStart() {
 }
 
 /* 11. Start — Enhance only after setup; plain HTML remains a complete fallback. */
+sceneCovered = true;
 prepareReloadStart();
 H.classList.add('js');
 H.classList.toggle('sm', sm);

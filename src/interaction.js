@@ -1,35 +1,26 @@
-/* 4. Layout — Batch measurements and redraw text immediately when dirty. */
+/* 4. Batch geometry reads before resizing the drawing buffer. */
 function invalidateLayout() {
   layoutDirty = true;
-  textDirty = true;
   wake();
 }
 
 function measure() {
   viewportWidth = innerWidth;
   viewportHeight = innerHeight;
-  const nextDpr = Math.min(devicePixelRatio || 1, 2);
-  const width = Math.max(1, Math.round(viewportWidth * nextDpr));
-  const height = Math.max(1, Math.round(viewportHeight * nextDpr));
-  dpr = nextDpr;
-  if (ok && (cv.width !== width || cv.height !== height)) {
-    cv.width = width;
-    cv.height = height;
-    gl.viewport(0, 0, width, height);
-    gl.uniform2f(U.r, width, height);
-    textDirty = true;
-  }
-  if (ok) {
-    gl.viewport(0, 0, width, height);
-    gl.uniform2f(U.r, width, height);
-  }
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  if (ok) H.classList.add('gl');
+  const width = Math.max(1, Math.round(cv.clientWidth * dpr));
+  const height = Math.max(1, Math.round(cv.clientHeight * dpr));
   const scrollOffset = sm ? cur : scrollY;
   docH = W.scrollHeight;
   const aboutRect = $('#ab').getBoundingClientRect();
   abT = aboutRect.top + scrollOffset;
   abH = aboutRect.height;
   rows.forEach(function (row) {
-    row.width = Math.max(1, row.el.scrollWidth / 2);
+    // Measure the exact repeat, including fractional glyph widths.
+    const middle = row.el.children[row.el.children.length / 2];
+    row.width = Math.max(1, middle ? middle.getBoundingClientRect().left -
+      row.el.firstElementChild.getBoundingClientRect().left : row.el.scrollWidth / 2);
     row.x %= row.width;
     if (row.x > 0) row.x -= row.width;
     row.dirty = true;
@@ -47,13 +38,31 @@ function measure() {
     magnet.cy = rect.top + scrollOffset + rect.height / 2 - magnet.y;
   });
   if (sm && document.body.style.height !== docH + 'px') document.body.style.height = docH + 'px';
+  if (ok) {
+    if (cv.width !== width) cv.width = width;
+    if (cv.height !== height) cv.height = height;
+    gl.viewport(0, 0, width, height);
+    gl.uniform2f(U.r, width, height);
+  }
   layoutDirty = false;
 }
 
 const resizeObserver = new ResizeObserver(invalidateLayout);
 resizeObserver.observe(W);
 resizeObserver.observe($('#h1'));
-addEventListener('resize', invalidateLayout, { passive: true });
+resizeObserver.observe(cv);
+// Safari toolbar movement changes the scroll range, even when layout is stable.
+let settleResize;
+addEventListener('resize', function () {
+  clearTimeout(settleResize);
+  if (fine || innerWidth !== viewportWidth || Math.min(devicePixelRatio || 1, 2) !== dpr) {
+    invalidateLayout();
+    return;
+  }
+  viewportHeight = innerHeight;
+  wake();
+  settleResize = setTimeout(invalidateLayout, 160);
+}, { passive: true });
 if (document.fonts) {
   document.fonts.ready.then(invalidateLayout);
   document.fonts.addEventListener('loadingdone', invalidateLayout);
@@ -103,6 +112,12 @@ function pauseArtwork(root, pause) {
     });
   }
 }
+
+let marqueeVisible = true;
+const marqueeObserver = new IntersectionObserver(function (entries) {
+  marqueeVisible = entries[entries.length - 1].isIntersecting;
+}, { rootMargin: '100% 0px' });
+marqueeObserver.observe($('.mqs'));
 
 const revealObserver = new IntersectionObserver(function (entries) {
   entries.forEach(function (entry) {
@@ -195,7 +210,7 @@ function closeCS() {
   pauseArtwork(W, false);
   pauseArtwork($('.nav'), false);
   last = performance.now();
-  if (ok && !layoutDirty && !textDirty) renderGraphics((last - timelineStart) / 1000, currentAmount(), entranceAmount());
+  if (ok && !layoutDirty) renderGraphics((last - timelineStart) / 1000, currentAmount(), entranceAmount());
   dialogOpen = false;
   activeProject = -1;
   cs.classList.remove('open');
@@ -493,6 +508,26 @@ function updateTiltStyle(name, value) {
   H.style.setProperty(name, value);
 }
 
+// Optional local frame readout. No telemetry or sample collection on ordinary visits.
+const frameMeter = new URLSearchParams(location.search).has('frames') ? (function () {
+  const panel = document.createElement('div');
+  panel.style.cssText = 'position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:90;background:#2b2540;color:white;padding:5px 10px;border-radius:12px;font:12px monospace;pointer-events:none;white-space:nowrap';
+  panel.setAttribute('aria-hidden', 'true');
+  document.body.append(panel);
+  let start = 0, previous = 0, count = 0, peak = 0;
+  return function (now) {
+    if (!previous || now - previous > 1000) { start = previous = now; count = peak = 0; return; }
+    peak = Math.max(peak, now - previous);
+    previous = now;
+    count++;
+    if (now - start >= 1000) {
+      panel.textContent = Math.round(count * 1000 / (now - start)) + ' fps | max ' + Math.round(peak) + ' ms';
+      start = now;
+      count = peak = 0;
+    }
+  };
+})() : null;
+
 function frame(now) {
   frameRequest = 0;
   const dt = Math.max(0.001, Math.min((now - last) / 1000, .05));
@@ -501,11 +536,13 @@ function frame(now) {
   last = now;
   const measured = layoutDirty;
   if (measured) measure();
-  if (textDirty && !sceneCovered) drawTex();
+  if (sceneCovered) return;
+  if (frameMeter) frameMeter(now);
 
   const previous = cur;
-  tgt = scrollY;
-  if (!sceneCovered) {
+  // Keep elastic scrolling native, but exclude the bounce from motion inputs.
+  tgt = sm ? scrollY : clamp(scrollY, 0, Math.max(0, docH - viewportHeight));
+  {
     if (sm) {
       cur = cur + (tgt - cur) * damp(6.5);
       if (Math.abs(tgt - cur) < .02) cur = tgt;
@@ -513,7 +550,7 @@ function frame(now) {
     } else {
       const rawDelta = tgt - previous;
       cur = tgt;
-      vel = vel * (1 - damp(10)) + rawDelta * 0.65;
+      vel += (rawDelta / (dt * 60) * 4.23 - vel) * damp(10);
       if (Math.abs(vel) < 0.05) vel = 0;
     }
   }
@@ -531,12 +568,12 @@ function frame(now) {
   tiltY += (targetTiltY - tiltY) * damp(6);
 
   /* Whole-webpage phone tilt on phones (per-section local 3D perspective + parallax) */
-  if (isPhoneMode && !sceneCovered) {
+  if (isPhoneMode) {
     updateTiltStyle('--wt-rx', clamp(-tiltY * 3.8, -4.5, 4.5).toFixed(2) + 'deg');
     updateTiltStyle('--wt-ry', clamp(tiltX * 4.6, -5.5, 5.5).toFixed(2) + 'deg');
     updateTiltStyle('--wt-tx', clamp(tiltX * 7.5, -9, 9).toFixed(1) + 'px');
     updateTiltStyle('--wt-ty', clamp(tiltY * 5.5, -7, 7).toFixed(1) + 'px');
-  } else if (!isPhoneMode) {
+  } else {
     updateTiltStyle('--wt-rx', '0deg');
     updateTiltStyle('--wt-ry', '0deg');
     updateTiltStyle('--wt-tx', '0px');
@@ -559,24 +596,28 @@ function frame(now) {
     }
     mx += (gx - mx) * damp(4);
     my += (gy - my) * damp(4);
-    if (ok && textureWidth && !sceneCovered) renderGraphics(time, currentAmount(), entranceAmount());
+    if (ok) renderGraphics(time, currentAmount(), entranceAmount());
   }
 
   // Match desktop's eased scroll response while leaving native touch scrolling intact.
-  marqueeScroll = sm ? cur : marqueeScroll + (tgt - marqueeScroll) * damp(6.5);
-  const marqueeVelocity = sm ? vel : tgt - marqueeScroll;
+  // Preserve a 60 Hz reference response at other refresh rates. Only soften fast flicks.
+  const decay = Math.exp(-6.5 * dt);
+  const gap = tgt - marqueeScroll;
+  marqueeScroll = sm ? cur : tgt - gap * decay;
+  const lag = (tgt - marqueeScroll) * Math.expm1(6.5 * dt) / (dt * 60 * Math.expm1(6.5 / 60));
+  const marqueeVelocity = sm ? vel : Math.sign(lag) * (Math.abs(lag) <= 64
+    ? Math.abs(lag) : 64 + 64 * Math.tanh((Math.abs(lag) - 64) / 64));
   const marqueeSpeed = sm ? marqueeVelocity : marqueeVelocity * .75;
   rows.forEach(function (row) {
     row.x += row.direction * (36 + Math.abs(marqueeSpeed) * 7) * dt;
-    if (row.x <= -row.width) row.x += row.width;
-    if (row.x > 0) row.x -= row.width;
-    if (!sceneCovered) {
+    if (row.x <= -row.width || row.x > 0) row.x = ((row.x % row.width) - row.width) % row.width;
+    if (marqueeVisible || row.dirty) {
       row.el.style.transform = 'translate3d(' + row.x.toFixed(2) + 'px,0,0) skewX(' + clamp(-marqueeVelocity * .12, -8, 8).toFixed(2) + 'deg)';
       row.dirty = false;
     }
   });
 
-  if (!sceneCovered) {
+  {
     if (scrolled || measured) {
       const progress = clamp((viewportHeight * .85 - (abT - cur)) / (abH + viewportHeight * .35), 0, 1) * words.length * 1.1;
       words.forEach(function (word, index) {
@@ -619,11 +660,14 @@ function frame(now) {
       card.rx += (targetRx - card.rx) * damp(9);
       card.ry += (targetRy - card.ry) * damp(9);
       if (card.visible || Math.abs(card.rx) + Math.abs(card.ry) > .01) {
-        card.el.style.setProperty('--rx', card.rx.toFixed(2) + 'deg');
-        card.el.style.setProperty('--ry', card.ry.toFixed(2) + 'deg');
-        card.el.style.setProperty('--mx', spotX.toFixed(1) + '%');
-        card.el.style.setProperty('--my', spotY.toFixed(1) + '%');
-        card.el.style.setProperty('--card-glow', glow.toFixed(2));
+        const style = card.el.style;
+        const rxValue = card.rx.toFixed(2), ryValue = card.ry.toFixed(2);
+        const xValue = spotX.toFixed(1), yValue = spotY.toFixed(1);
+        if (card.lastRx !== rxValue) style.setProperty('--rx', (card.lastRx = rxValue) + 'deg');
+        if (card.lastRy !== ryValue) style.setProperty('--ry', (card.lastRy = ryValue) + 'deg');
+        if (card.lastX !== xValue) style.setProperty('--mx', (card.lastX = xValue) + '%');
+        if (card.lastY !== yValue) style.setProperty('--my', (card.lastY = yValue) + '%');
+        if (card.lastGlow !== glow) style.setProperty('--card-glow', (card.lastGlow = glow).toFixed(2));
       }
     });
 
@@ -677,7 +721,7 @@ function frame(now) {
   }
   pointerDirty = false;
   lastScroll = cur;
-  if (!sceneCovered || layoutDirty || textDirty || cursorMoving || Math.abs(tgt - cur) > .02) wake();
+  wake();
 }
 
 /* 10. Entrance — Original rolling digits and liquid curtain. */
@@ -749,6 +793,7 @@ function beginEntrance() {
         H.classList.add('ready', 'rd');
         setPortfolioTheme();
         document.body.classList.add('ready');
+        last = now;
         sceneCovered = false;
         go = true;
         invalidateLayout();
@@ -793,6 +838,7 @@ function prepareReloadStart() {
 }
 
 /* 11. Start — Enhance only after setup; plain HTML remains a complete fallback. */
+sceneCovered = true;
 prepareReloadStart();
 H.classList.add('js');
 H.classList.toggle('sm', sm);
