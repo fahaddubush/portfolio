@@ -134,11 +134,12 @@ const visibilityObserver = new IntersectionObserver(function (entries) {
     if (card) {
       card.visible = entry.isIntersecting;
       card.el.classList.toggle('live', card.visible);
+      card.el.classList.toggle('away', !card.visible);
       pauseArtwork(card.el, !card.visible);
     }
   });
   wake();
-}, { rootMargin: '35% 0px' });
+}, { rootMargin: '64px 0px' });
 cards.forEach(function (card) { visibilityObserver.observe(card.el); });
 
 /* 6. Navigation, Case studies & CV modal — Real hashes, safe history and focus containment. */

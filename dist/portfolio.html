@@ -569,6 +569,15 @@ h2 {
   opacity:1
 }
 
+/* Skip expensive paint outside the viewport without hiding links from keyboard users. */
+.js .card.away:not(:focus-within) {
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  box-shadow:none
+}
+.js .card.away:not(:focus-within) .viz,
+.js .card.away:not(:focus-within) .card-light { visibility:hidden }
+
 /* Projects — Glass cards, animated artwork, pointer & phone tilt. */
 .card {
   position:relative;
@@ -659,6 +668,41 @@ h2 {
   background:#fff;
   opacity:.6;
   animation-delay:-9s
+}
+
+/* Keep the original motion and dimensions. Approximate the soft 40px edge
+   with a radial mask on touch screens that support container units. */
+@media (pointer:coarse) {
+  @supports (width:1cqw) {
+    .viz i:nth-child(n) {
+      background:transparent;
+      filter:none;
+      container-type:inline-size
+    }
+    .viz i { --halo:var(--c) }
+    .viz i:nth-child(2) { --halo:var(--a) }
+    .viz i:nth-child(3) { --halo:#fff }
+    .viz i::before {
+      content:'';
+      position:absolute;
+      inset:-120px;
+      --edge:calc(50cqw - clamp(4px, 25px - 7cqw, 19px));
+      background:var(--halo);
+      --falloff:radial-gradient(circle closest-side,
+        black calc(var(--edge) - 116px),
+        rgba(0,0,0,.977) calc(var(--edge) - 80px),
+        rgba(0,0,0,.84) calc(var(--edge) - 40px),
+        rgba(0,0,0,.69) calc(var(--edge) - 20px),
+        rgba(0,0,0,.5) var(--edge),
+        rgba(0,0,0,.31) calc(var(--edge) + 20px),
+        rgba(0,0,0,.16) calc(var(--edge) + 40px),
+        rgba(0,0,0,.067) calc(var(--edge) + 60px),
+        rgba(0,0,0,.023) calc(var(--edge) + 80px),
+        transparent calc(var(--edge) + 116px));
+      -webkit-mask-image:var(--falloff);
+      mask-image:var(--falloff)
+    }
+  }
 }
 
 .viz b {
@@ -2861,11 +2905,12 @@ const visibilityObserver = new IntersectionObserver(function (entries) {
     if (card) {
       card.visible = entry.isIntersecting;
       card.el.classList.toggle('live', card.visible);
+      card.el.classList.toggle('away', !card.visible);
       pauseArtwork(card.el, !card.visible);
     }
   });
   wake();
-}, { rootMargin: '35% 0px' });
+}, { rootMargin: '64px 0px' });
 cards.forEach(function (card) { visibilityObserver.observe(card.el); });
 
 /* 6. Navigation, Case studies & CV modal — Real hashes, safe history and focus containment. */
