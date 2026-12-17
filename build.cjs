@@ -37,6 +37,6 @@ let html=read('src/template.html').replace(/\{\{([A-Z0-9]+)\}\}/g, (_, key)=>{if
 const output=process.env.PORTFOLIO_OUTPUT || 'dist/portfolio.html';
 fs.mkdirSync(path.dirname(path.resolve(root,output)),{recursive:true});fs.writeFileSync(path.resolve(root,output),html);
 fs.copyFileSync(path.resolve(root, 'assets/cv/FahadDubush_CV.pdf'), path.join(path.dirname(path.resolve(root, output)), 'FahadDubush_CV.pdf'));
-for (const name of ['favicon.png', 'apple-touch-icon.png', 'social-preview.png']) fs.copyFileSync(path.resolve(root, 'assets/branding', name), path.join(path.dirname(path.resolve(root, output)), name));
+for (const name of ['favicon.png', 'apple-touch-icon.png', 'social-preview.png', 'portfolio-loading-screen-web-45fps.mp4']) fs.copyFileSync(path.resolve(root, 'assets/branding', name), path.join(path.dirname(path.resolve(root, output)), name));
 console.log('Built '+output);
 
