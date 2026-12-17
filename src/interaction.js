@@ -769,6 +769,46 @@ function setDigits(value) {
   reels[0].style.transform = 'translate3d(0,' + (-finalCarry).toFixed(3) + 'em,0)';
 }
 
+// Instantiate only when entering, so a long welcome never advances the movie.
+let stopFilm, exitFilm;
+function startFilm() {
+  const layer = document.querySelector('#ld .loader-film');
+  if (!layer || stopFilm) return;
+  let video, timer, closed = false;
+  stopFilm = function () {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    layer.hidden = true;
+    if (video) {
+      video.pause();
+      video.replaceChildren();
+      video.removeAttribute('src');
+      video.load();
+      video.remove();
+    }
+  };
+  exitFilm = function () {
+    if (closed) return;
+    if (!layer.classList.contains('playing')) return stopFilm();
+    layer.classList.add('exiting');
+    setTimeout(stopFilm, 340);
+  };
+  try {
+    video = layer.querySelector('template').content.firstElementChild.cloneNode(true);
+    video.muted = true;
+    video.addEventListener('error', stopFilm, true);
+    video.addEventListener('playing', function () {
+      if (closed) return;
+      clearTimeout(timer);
+      layer.classList.add('playing');
+    }, { once:true });
+    timer = setTimeout(stopFilm, 800);
+    layer.append(video);
+    video.play().catch(stopFilm);
+  } catch { stopFilm(); }
+}
+
 let entranceFinished = false;
 function setPortfolioTheme() {
   const theme = document.querySelector('meta[name="theme-color"]');
@@ -779,6 +819,7 @@ function finishEntrance() {
   entranceFinished = true;
   H.classList.remove('booting');
   if (!dialogOpen && !cvOpen) sceneCovered = false;
+  stopFilm?.();
   $('#ld')?.remove();
   H.classList.add('ready', 'rd');
   setPortfolioTheme();
@@ -789,6 +830,7 @@ function finishEntrance() {
 }
 
 function beginEntrance() {
+  startFilm();
   sceneCovered = true;
   let fontsReady = false;
   const fonts = document.fonts ? document.fonts.ready : Promise.resolve();
@@ -805,6 +847,7 @@ function beginEntrance() {
         phase = 1;
         phaseStart = now;
         $('#ld .c').classList.add('go');
+        exitFilm?.();
         $('#ld').style.pointerEvents = 'none';
         H.classList.add('ready', 'rd');
         setPortfolioTheme();
@@ -877,6 +920,7 @@ if (showMobileWelcome) {
     H.classList.remove('welcome-boot');
     setCurtain(0);
     setDigits(0);
+    startFilm();
     welcome.classList.add('leaving');
     setTimeout(function () {
       welcome.hidden = true;

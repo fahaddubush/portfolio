@@ -193,6 +193,33 @@ html.booting:not(.ready) body::before {
   height:100%
 }
 
+/* The film sits above the curtain until the reveal. Never cover the page after exit. */
+.loader-film {
+  position:absolute;
+  inset:0;
+  height:100%;
+  min-height:100lvh;
+  pointer-events:none;
+  background:
+    radial-gradient(120% 90% at 85% 10%, #dde6f7 0%, transparent 55%),
+    radial-gradient(110% 90% at 10% 90%, #f1d7e2 0%, transparent 55%),
+    radial-gradient(100% 80% at 90% 95%, #ebe3e0 0%, transparent 50%),
+    linear-gradient(160deg, #ded9f7 0%, #d6dbf8 55%, #e9e0f1 100%);
+  transition:opacity .32s ease-out
+}
+.loader-film video {
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  display:block;
+  opacity:0
+}
+.loader-film.playing video { animation:loaderIn .6s ease-out both }
+@keyframes loaderIn { from {opacity:0} to {opacity:1} }
+.loader-film.exiting { opacity:0 }
+#ld .loader-film:not([hidden]) ~ .c,
+#ld .loader-film.exiting ~ .c { visibility:hidden }
+
 #ld .c {
   position:relative;
   display:grid;
@@ -1429,7 +1456,9 @@ html:not(.js) .js-only,.js .fallback-cases {
 </head>
 <body>
 <!-- Entrance — Original odometer and three liquid curtains. -->
-<div id="ld" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cdb8ff"/><stop offset=".55" stop-color="#ffd3c2"/><stop offset="1" stop-color="#bdf2dc"/></linearGradient></defs><path id="lp3" fill="#bdf2dc" d="M0 0H100V100Q50 100 0 100Z"/><path id="lp2" fill="#ffd3c2" d="M0 0H100V100Q50 100 0 100Z"/><path id="lp1" fill="url(#lg)" d="M0 0H100V100Q50 100 0 100Z"/></svg><div class="c"><div class="num"><div class="od"><div></div><div></div><div></div></div><b class="pc">%</b></div></div></div>
+<div id="ld" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cdb8ff"/><stop offset=".55" stop-color="#ffd3c2"/><stop offset="1" stop-color="#bdf2dc"/></linearGradient></defs><path id="lp3" fill="#bdf2dc" d="M0 0H100V100Q50 100 0 100Z"/><path id="lp2" fill="#ffd3c2" d="M0 0H100V100Q50 100 0 100Z"/><path id="lp1" fill="url(#lg)" d="M0 0H100V100Q50 100 0 100Z"/></svg>
+  <div class="loader-film"><template><video autoplay muted loop playsinline preload="auto" disablepictureinpicture tabindex="-1"><source src="portfolio-loading-screen-web-45fps.mp4" type="video/mp4"></video></template></div>
+  <div class="c"><div class="num"><div class="od"><div></div><div></div><div></div></div><b class="pc">%</b></div></div></div>
 <div id="welcome" hidden role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="welcome-title" aria-describedby="welcome-description">
   <div class="welcome-flow">
     <h2 id="welcome-title">Hi, I’m Fahad.</h2>
@@ -3540,6 +3569,46 @@ function setDigits(value) {
   reels[0].style.transform = 'translate3d(0,' + (-finalCarry).toFixed(3) + 'em,0)';
 }
 
+// Instantiate only when entering, so a long welcome never advances the movie.
+let stopFilm, exitFilm;
+function startFilm() {
+  const layer = document.querySelector('#ld .loader-film');
+  if (!layer || stopFilm) return;
+  let video, timer, closed = false;
+  stopFilm = function () {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    layer.hidden = true;
+    if (video) {
+      video.pause();
+      video.replaceChildren();
+      video.removeAttribute('src');
+      video.load();
+      video.remove();
+    }
+  };
+  exitFilm = function () {
+    if (closed) return;
+    if (!layer.classList.contains('playing')) return stopFilm();
+    layer.classList.add('exiting');
+    setTimeout(stopFilm, 340);
+  };
+  try {
+    video = layer.querySelector('template').content.firstElementChild.cloneNode(true);
+    video.muted = true;
+    video.addEventListener('error', stopFilm, true);
+    video.addEventListener('playing', function () {
+      if (closed) return;
+      clearTimeout(timer);
+      layer.classList.add('playing');
+    }, { once:true });
+    timer = setTimeout(stopFilm, 800);
+    layer.append(video);
+    video.play().catch(stopFilm);
+  } catch { stopFilm(); }
+}
+
 let entranceFinished = false;
 function setPortfolioTheme() {
   const theme = document.querySelector('meta[name="theme-color"]');
@@ -3550,6 +3619,7 @@ function finishEntrance() {
   entranceFinished = true;
   H.classList.remove('booting');
   if (!dialogOpen && !cvOpen) sceneCovered = false;
+  stopFilm?.();
   $('#ld')?.remove();
   H.classList.add('ready', 'rd');
   setPortfolioTheme();
@@ -3560,6 +3630,7 @@ function finishEntrance() {
 }
 
 function beginEntrance() {
+  startFilm();
   sceneCovered = true;
   let fontsReady = false;
   const fonts = document.fonts ? document.fonts.ready : Promise.resolve();
@@ -3576,6 +3647,7 @@ function beginEntrance() {
         phase = 1;
         phaseStart = now;
         $('#ld .c').classList.add('go');
+        exitFilm?.();
         $('#ld').style.pointerEvents = 'none';
         H.classList.add('ready', 'rd');
         setPortfolioTheme();
@@ -3648,6 +3720,7 @@ if (showMobileWelcome) {
     H.classList.remove('welcome-boot');
     setCurtain(0);
     setDigits(0);
+    startFilm();
     welcome.classList.add('leaving');
     setTimeout(function () {
       welcome.hidden = true;
