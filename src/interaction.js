@@ -770,14 +770,16 @@ function setDigits(value) {
 }
 
 // Instantiate only when entering, so a long welcome never advances the movie.
-let stopFilm, exitFilm;
+let stopFilm, exitFilm, filmPending = false;
 function startFilm() {
   const layer = document.querySelector('#ld .loader-film');
   if (!layer || stopFilm) return;
-  let video, timer, closed = false;
+  let video, timer, closed = false, lastTime = -1;
+  filmPending = true;
   stopFilm = function () {
     if (closed) return;
     closed = true;
+    filmPending = false;
     clearTimeout(timer);
     layer.hidden = true;
     if (video) {
@@ -798,9 +800,21 @@ function startFilm() {
     video = layer.querySelector('template').content.firstElementChild.cloneNode(true);
     video.muted = true;
     video.addEventListener('error', stopFilm, true);
+    // A healthy clip owns the reveal. Reset the stall timer only on actual progress.
+    function progress() {
+      if (closed || !filmPending || video.currentTime === lastTime) return;
+      lastTime = video.currentTime;
+      clearTimeout(timer);
+      timer = setTimeout(stopFilm, 2500);
+    }
+    video.addEventListener('ended', function () {
+      clearTimeout(timer);
+      filmPending = false;
+    }, { once:true });
     video.addEventListener('playing', function () {
       if (closed) return;
-      clearTimeout(timer);
+      progress();
+      video.addEventListener('timeupdate', progress);
       layer.classList.add('playing');
     }, { once:true });
     timer = setTimeout(stopFilm, 800);
@@ -843,7 +857,7 @@ function beginEntrance() {
     if (phase === 0) {
       value = Math.min(100, value + ((fontsReady ? 100.6 : 92) - value) * (1 - Math.exp(-dt * 4.5)));
       setDigits(value);
-      if (fontsReady && value >= 100) {
+      if (fontsReady && value >= 100 && !filmPending) {
         phase = 1;
         phaseStart = now;
         $('#ld .c').classList.add('go');
@@ -868,7 +882,10 @@ function beginEntrance() {
   setCurtain(0);
   setDigits(0);
   requestAnimationFrame(loader);
-  setTimeout(finishEntrance, 5000);
+  // Keep the original failsafe for the percentage loader. Allow one 10s film plus the curtain.
+  setTimeout(function () { if (!filmPending && !document.querySelector('.loader-film.playing')) finishEntrance(); }, 5000);
+  setTimeout(finishEntrance, 16000);
+  clearTimeout(window.__portfolioBootWatchdog);
 }
 
 /* A reload restarts the entrance at the top. New deep links and history restores keep their routes. */

@@ -186,6 +186,18 @@ html.booting:not(.ready) body::before {
   display:block;
   opacity:0
 }
+/* Keep the portrait wordmark in frame on wide screens and blend the sides. */
+@media (min-aspect-ratio: 4/5) {
+  .loader-film video {
+    width:auto;
+    max-width:100%;
+    aspect-ratio:9/16;
+    margin:auto;
+    object-fit:contain;
+    -webkit-mask-image:linear-gradient(90deg,transparent,black 12%,black 88%,transparent);
+    mask-image:linear-gradient(90deg,transparent,black 12%,black 88%,transparent)
+  }
+}
 .loader-film.playing video { animation:loaderIn .6s ease-out both }
 @keyframes loaderIn { from {opacity:0} to {opacity:1} }
 .loader-film.exiting { opacity:0 }
